@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Localisation & Rayon de précision</title>
+
+  <!-- Feuille de style Leaflet -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f1f3f4;
+      overflow: hidden;
+    }
+
+    #map {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    /* Panneau flottant en bas d'écran */
+    .info-panel {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 14px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+      max-width: 440px;
+      margin: 0 auto;
+    }
+
+    .coords-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .coords-text {
+      font-size: 14px;
+      font-weight: 600;
+      color: #202124;
+      word-break: break-word;
+    }
+
+    .radius-badge {
+      flex-shrink: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: #1967d2;
+      background: #e8f0fe;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-primary {
+      flex: 1;
+      background: #1a73e8;
+      color: #ffffff;
+    }
+
+    .btn-primary:active {
+      background: #1557b0;
+    }
+
+    .btn-secondary {
+      background: #e8eaed;
+      color: #3c4043;
+    }
+
+    .btn-secondary:active {
+      background: #dadce0;
+    }
+
+    /* Message d'erreur si les paramètres manquent */
+    .error-screen {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background: #f8f9fa;
+      padding: 24px;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .error-card {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 24px;
+      max-width: 400px;
+      width: 100%;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      color: #202124;
+      line-height: 1.5;
+    }
+
+    .error-card h1 {
+      font-size: 18px;
+      margin-bottom: 10px;
+      color: #d93025;
+    }
+
+    .error-card code {
+      display: block;
+      margin-top: 12px;
+      padding: 10px;
+      background: #f1f3f4;
+      border-radius: 8px;
+      font-size: 13px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <div id="infoPanel" class="info-panel" style="display: none;">
+    <div class="coords-row">
+      <div id="coordsLabel" class="coords-text"></div>
+      <div id="radiusBadge" class="radius-badge"></div>
+    </div>
+    <div class="actions">
+      <a id="gmapsBtn" class="btn btn-primary" href="#" target="_blank" rel="noopener">
+        Ouvrir dans Google Maps
+      </a>
+      <button id="recenterBtn" class="btn btn-secondary" type="button">
+        Recentrer
+      </button>
+    </div>
+  </div>
+
+  <div id="errorScreen" class="error-screen">
+    <div class="error-card">
+      <h1>Coordonnées manquantes ou invalides</h1>
+      <p>
+        Ajoute les paramètres <strong>lat</strong>, <strong>lng</strong> et optionnellement
+        <strong>r</strong> (rayon en mètres) à la fin de l'adresse :
+      </p>
+      <code>?lat=34.0331&amp;lng=-5.0003&amp;r=150</code>
+    </div>
+  </div>
+
+  <!-- Script Leaflet -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+
+      // Convertit les virgules en points au cas où Android formate les décimales en français
+      function parseNumber(value) {
+        if (value === null || value === undefined || value.trim() === "") {
+          return NaN;
+        }
+        return parseFloat(value.trim().replace(",", "."));
+      }
+
+      const lat = parseNumber(params.get("lat"));
+      const lng = parseNumber(params.get("lng") ?? params.get("lon"));
+      let radius = parseNumber(params.get("r") ?? params.get("radius") ?? params.get("acc"));
+
+      const validCoords =
+        !Number.isNaN(lat) &&
+        !Number.isNaN(lng) &&
+        lat >= -90 && lat <= 90 &&
+        lng >= -180 && lng <= 180;
+
+      if (!validCoords) {
+        document.getElementById("errorScreen").style.display = "flex";
+        return;
+      }
+
+      if (Number.isNaN(radius) || radius < 0) {
+        radius = 0;
+      }
+
+      // Fonds de carte : Plan (OpenStreetMap) et Satellite (Esri)
+      const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap"
+      });
+
+      const satelliteLayer = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        {
+          maxZoom: 19,
+          attribution: "&copy; Esri"
+        }
+      );
+
+      const map = L.map("map", {
+        center: [lat, lng],
+        zoom: 16,
+        layers: [osmLayer],
+        zoomControl: true
+      });
+
+      // Sélecteur Plan / Satellite en haut à droite
+      L.control.layers(
+        { "Plan": osmLayer, "Satellite": satelliteLayer },
+        null,
+        { position: "topright" }
+      ).addTo(map);
+
+      // Marqueur central
+      const marker = L.marker([lat, lng]).addTo(map);
+      const popupText = radius > 0
+        ? `<strong>Position</strong><br>${lat.toFixed(6)}, ${lng.toFixed(6)}<br>Précision : ± ${Math.round(radius)} m`
+        : `<strong>Position</strong><br>${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      marker.bindPopup(popupText);
+
+      // Cercle de précision
+      let circle = null;
+      if (radius > 0) {
+        circle = L.circle([lat, lng], {
+          radius: radius,
+          color: "#1a73e8",
+          weight: 2,
+          fillColor: "#4285f4",
+          fillOpacity: 0.2
+        }).addTo(map);
+      }
+
+      // Ajuste le zoom pour afficher tout le cercle au-dessus du panneau inférieur
+      function fitView() {
+        if (circle) {
+          map.fitBounds(circle.getBounds(), {
+            paddingTopLeft: [24, 24],
+            paddingBottomRight: [24, 130],
+            maxZoom: 18
+          });
+        } else {
+          map.setView([lat, lng], 17);
+        }
+      }
+
+      fitView();
+
+      // Remplissage du panneau inférieur et du lien Google Maps
+      const infoPanel = document.getElementById("infoPanel");
+      const coordsLabel = document.getElementById("coordsLabel");
+      const radiusBadge = document.getElementById("radiusBadge");
+      const gmapsBtn = document.getElementById("gmapsBtn");
+      const recenterBtn = document.getElementById("recenterBtn");
+
+      coordsLabel.textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      radiusBadge.textContent = radius > 0 ? `± ${Math.round(radius)} m` : "Sans rayon";
+      gmapsBtn.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lat + "," + lng)}`;
+
+      recenterBtn.addEventListener("click", fitView);
+      infoPanel.style.display = "block";
+    })();
+  </script>
+</body>
+</html>
